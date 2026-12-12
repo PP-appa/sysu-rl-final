@@ -1,0 +1,60 @@
+{
+  "budget": 120,
+  "rows": [
+    {
+      "name": "Random",
+      "success": 0.1364,
+      "by_size": {
+        "8": 0.417,
+        "16": 0.062,
+        "32": 0.0
+      }
+    },
+    {
+      "name": "Greedy",
+      "success": 0.3182,
+      "by_size": {
+        "8": 0.667,
+        "16": 0.188,
+        "32": 0.188
+      }
+    },
+    {
+      "name": "Choice argmax only",
+      "success": 0.0227,
+      "by_size": {
+        "8": 0.083,
+        "16": 0.0,
+        "32": 0.0
+      }
+    },
+    {
+      "name": "Planner (no DAgger)",
+      "success": 0.3864,
+      "by_size": {
+        "8": 0.833,
+        "16": 0.375,
+        "32": 0.062
+      }
+    },
+    {
+      "name": "Planner + DAgger (ours)",
+      "success": 0.5,
+      "by_size": {
+        "8": 0.833,
+        "16": 0.625,
+        "32": 0.125
+      }
+    },
+    {
+      "name": "Oracle (true walls)",
+      "success": 0.8636,
+      "by_size": {
+        "8": 1.0,
+        "16": 1.0,
+        "32": 0.625
+      }
+    }
+  ],
+  "oracle_ceiling": 0.8636363636363636
+}
