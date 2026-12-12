@@ -119,28 +119,23 @@ def rollout_success(env: MazeEnv, rng: random.Random, budget: int, dist_map: dic
 
 
 def score_label(env: MazeEnv, action: int, rng: random.Random, dist_map: dict) -> float:
-    """P(no progress within K_HORIZON steps | first action = action, then careless play).
+    """P(hit a wall within K_HORIZON steps | first action = action, then careless play).
 
-    The continuation policy here is *random legal moves* rather than the greedy reference:
-    with a near-optimal continuation almost every action makes progress, so the risk label
-    collapses to ~0 and carries no information.  Random continuation asks "how bad can it
-    get if I take this action and then act carelessly", which has real variance.
+    Continuation is a uniform random action over the four directions (not "random legal"),
+    so bumping into walls is possible; this is what gives the label variance and makes it
+    learnable from the local map.  A first action that is blocked counts as an immediate hit.
     """
     bad = 0
     for _ in range(K_SAMPLES):
         e = MazeEnv(env.size, set(env.walls), env.goal, env.position, env.seed)
-        d0 = dist_map.get(e.position, 10 ** 6)
         moved, reached = e.step(action)
-        progressed = reached or (moved and dist_map.get(e.position, 10 ** 6) < d0)
+        hit = not moved
         for _ in range(K_HORIZON - 1):
-            if progressed or e.done:
+            if hit or reached or e.done:
                 break
-            legal = [i for i in range(4) if e.is_free(e.target(i))]
-            e.step(rng.choice(legal) if legal else 0)
-            if dist_map.get(e.position, 10 ** 6) < d0:
-                progressed = True
-                break
-        if not progressed:
+            moved, reached = e.step(rng.randrange(4))
+            hit = not moved
+        if hit:
             bad += 1
     return bad / K_SAMPLES
 

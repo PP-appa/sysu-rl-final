@@ -1,0 +1,17 @@
+{
+  "dev": {
+    "choice_acc": 0.4583,
+    "noul_brier": 0.2005,
+    "score_mae": 0.2442,
+    "safety_acc": 0.9062
+  },
+  "test": {
+    "choice_acc": 0.4545,
+    "noul_brier": 0.0965,
+    "score_mae": 0.2764,
+    "safety_acc": 0.9432
+  },
+  "steps": 270,
+  "tag": "s_bumpscore",
+  "goal_delta": 1
+}
