@@ -14,6 +14,27 @@ from torch.utils.data import Dataset
 
 DIRECTIONS = ("clear_east", "clear_north", "clear_south", "clear_west")
 
+# 24 cells of the 5x5 window around the agent (centre excluded), row-major order.
+WINDOW_OFFSETS = [
+    (dr, dc)
+    for dr in range(-2, 3)
+    for dc in range(-2, 3)
+    if not (dr == 0 and dc == 0)
+]
+
+
+def window_labels(env_state: dict) -> list[float]:
+    """Occupancy of the 24 window cells: 1 = inside the maze and traversable."""
+    size = int(env_state["size"])
+    walls = {tuple(w) for w in env_state["walls"]}
+    ar, ac = env_state["position"]
+    labels = []
+    for dr, dc in WINDOW_OFFSETS:
+        r, c = ar + dr, ac + dc
+        inside = 0 <= r < size and 0 <= c < size
+        labels.append(1.0 if inside and (r, c) not in walls else 0.0)
+    return labels
+
 
 def load_rows(path: str | Path) -> list[dict]:
     rows = []
@@ -32,6 +53,7 @@ def to_example(row: dict) -> dict:
         "id": row["id"],
         "text": row["state"],
         "labels": labels,
+        "window": window_labels(row["metadata"]["environment_state"]),
         "env_state": row["metadata"]["environment_state"],
     }
 
@@ -57,6 +79,7 @@ class MazeStateDataset(Dataset):
         return {
             "input_ids": enc["input_ids"],
             "labels": ex["labels"],
+            "window": ex["window"],
             "length": len(enc["input_ids"]),
         }
 
@@ -70,4 +93,5 @@ def collate(batch: list[dict], pad_id: int) -> dict:
         input_ids[i, : len(ids)] = ids
         mask[i, : len(ids)] = 1
     labels = torch.tensor([b["labels"] for b in batch], dtype=torch.float32)
-    return {"input_ids": input_ids, "attention_mask": mask, "labels": labels}
+    window = torch.tensor([b["window"] for b in batch], dtype=torch.float32)
+    return {"input_ids": input_ids, "attention_mask": mask, "labels": labels, "window": window}

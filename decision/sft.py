@@ -44,6 +44,7 @@ def risk_targets(labels: torch.Tensor, n_levels: int = 5) -> torch.Tensor:
 def evaluate(model, loader, device) -> dict:
     model.eval()
     correct = total = 0
+    cell_correct = cell_total = 0
     per_dir = [0] * len(DIRECTIONS)
     per_dir_total = [0] * len(DIRECTIONS)
     with torch.no_grad():
@@ -51,6 +52,7 @@ def evaluate(model, loader, device) -> dict:
             ids = batch["input_ids"].to(device)
             mask = batch["attention_mask"].to(device)
             labels = batch["labels"].to(device)
+            window = batch["window"].to(device)
             out = model(ids, mask)
             pred = (torch.sigmoid(out["safety_logits"]) >= 0.5).float()
             correct += (pred == labels).sum().item()
@@ -58,8 +60,12 @@ def evaluate(model, loader, device) -> dict:
             for i in range(len(DIRECTIONS)):
                 per_dir[i] += (pred[:, i] == labels[:, i]).sum().item()
                 per_dir_total[i] += labels.size(0)
+            cell_pred = (torch.sigmoid(out["cell_logits"]) >= 0.5).float()
+            cell_correct += (cell_pred == window).sum().item()
+            cell_total += window.numel()
     return {
         "accuracy": correct / max(total, 1),
+        "cell_accuracy": cell_correct / max(cell_total, 1),
         "per_direction": {d: per_dir[i] / max(per_dir_total[i], 1) for i, d in enumerate(DIRECTIONS)},
     }
 
@@ -74,6 +80,10 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--max_length", type=int, default=256)
     ap.add_argument("--max_steps", type=int, default=0, help="0 = full epoch")
+    ap.add_argument("--unfreeze_backbone", action="store_true",
+                    help="fine-tune the 26M backbone instead of training only the heads")
+    ap.add_argument("--backbone_lr", type=float, default=1e-5)
+    ap.add_argument("--cell_weight", type=float, default=0.5, help="weight of the 24-cell occupancy loss")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
 
@@ -93,10 +103,16 @@ def main() -> None:
                              collate_fn=lambda b: collate(b, tokenizer.pad_token_id))
     print(f"[data] train={len(train_ds)} test={len(test_ds)}")
 
-    opt = torch.optim.AdamW(model.heads.parameters(), lr=args.lr)
-    # keep the backbone frozen for the first pass: 576 questions cannot re-train a 26M LLM
-    for p in model.backbone.parameters():
-        p.requires_grad = False
+    if args.unfreeze_backbone:
+        opt = torch.optim.AdamW([
+            {"params": model.backbone.parameters(), "lr": args.backbone_lr},
+            {"params": model.heads.parameters(), "lr": args.lr},
+        ])
+        print(f"[init] backbone unfrozen (lr={args.backbone_lr})")
+    else:
+        for p in model.backbone.parameters():
+            p.requires_grad = False
+        opt = torch.optim.AdamW(model.heads.parameters(), lr=args.lr)
 
     step = 0
     for epoch in range(args.epochs):
@@ -105,23 +121,32 @@ def main() -> None:
             ids = batch["input_ids"].to(device)
             mask = batch["attention_mask"].to(device)
             labels = batch["labels"].to(device)
+            window = batch["window"].to(device)
             out = model(ids, mask)
             bce = F.binary_cross_entropy_with_logits(out["safety_logits"], labels)
             aux = F.cross_entropy(out["score_logits"], risk_targets(labels))
-            loss = bce + 0.2 * aux
+            cell = F.binary_cross_entropy_with_logits(out["cell_logits"], window)
+            loss = bce + 0.2 * aux + args.cell_weight * cell
             opt.zero_grad()
             loss.backward()
             opt.step()
             step += 1
             if step % 10 == 0:
                 acc = ((torch.sigmoid(out["safety_logits"]) >= 0.5).float() == labels).float().mean().item()
-                print(f"[train] epoch={epoch} step={step} loss={loss.item():.4f} bce={bce.item():.4f} acc={acc:.3f}")
+                cell_acc = ((torch.sigmoid(out["cell_logits"]) >= 0.5).float() == window).float().mean().item()
+                print(f"[train] epoch={epoch} step={step} loss={loss.item():.4f} bce={bce.item():.4f} "
+                      f"cell={cell.item():.4f} acc={acc:.3f} cell_acc={cell_acc:.3f}")
             if args.max_steps and step >= args.max_steps:
                 break
         if args.max_steps and step >= args.max_steps:
             break
 
-    metrics = evaluate(model, test_loader, device)
+    metrics = {}
+    for split in ("train", "dev", "test", "ood"):
+        ds = MazeStateDataset(Path(args.data_dir) / f"{split}.jsonl", tokenizer, args.max_length)
+        loader = DataLoader(ds, batch_size=args.batch_size, shuffle=False,
+                            collate_fn=lambda b: collate(b, tokenizer.pad_token_id))
+        metrics[split] = evaluate(model, loader, device)
     print("[eval] " + json.dumps(metrics, ensure_ascii=False))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"model": model.state_dict(), "config": config.to_dict(),

@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from decision.controller import choose  # noqa: E402
 from decision.data import load_rows  # noqa: E402
 from decision.maze_env import MazeEnv, load_envs  # noqa: E402
+from decision.controller import manhattan  # noqa: E402
 from decision.model import DecisionModel, build_config, load_backbone  # noqa: E402
 from decision.sft import build_tokenizer  # noqa: E402
 
@@ -39,7 +40,9 @@ def logp_of(chosen_logits: torch.Tensor, actions: torch.Tensor, masks: torch.Ten
 
 @torch.no_grad()
 def rollout_episode(model, tokenizer, env: MazeEnv, device, rng: random.Random,
-                    max_steps: int = 40, temperature: float = 1.0) -> dict:
+                    max_steps: int = 40, temperature: float = 1.0,
+                    shaping: bool = False, gamma: float = 0.99,
+                    reward_scale: float = 0.2) -> dict:
     env = MazeEnv(env.size, set(env.walls), env.goal, env.position, env.seed)
     states, masks, acts, cand_masks, rewards, old_logps, old_values = [], [], [], [], [], [], []
     for _ in range(max_steps):
@@ -53,8 +56,17 @@ def rollout_episode(model, tokenizer, env: MazeEnv, device, rng: random.Random,
         cand[legal if legal else list(range(4))] = 1.0
         logits = out["safety_logits"][0].masked_fill(cand <= 0, -1e9) / temperature
         action = torch.distributions.Categorical(logits=logits).sample().item()
+        prev_pos = env.position
         moved, reached = env.step(action)
         reward = env.reward(moved, reached)
+        if shaping:
+            # potential-based shaping: Phi(s) = -normalised distance to goal.
+            # r' = r + gamma*Phi(s') - Phi(s) provably keeps the optimal policy unchanged.
+            scale = max(1.0, 2.0 * env.size)
+            phi_next = -manhattan(env.position, env.goal) / scale
+            phi_prev = -manhattan(prev_pos, env.goal) / scale
+            reward += gamma * phi_next - phi_prev
+        reward *= reward_scale
         states.append(ids)
         masks.append(attn)
         acts.append(action)
@@ -108,7 +120,12 @@ def main() -> None:
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--kl_coef", type=float, default=0.01)
     ap.add_argument("--vf_coef", type=float, default=0.5)
+    ap.add_argument("--critic", choices=["learned", "mc"], default="learned",
+                    help="mc = replace the learned critic with Monte-Carlo returns (oracle-critic probe)")
+    ap.add_argument("--reward_scale", type=float, default=0.2, help="multiply all rewards to keep value targets in a learnable range")
     ap.add_argument("--max_steps", type=int, default=40)
+    ap.add_argument("--shaping", choices=["none", "potential"], default="none",
+                    help="potential-based reward shaping with Phi(s) = -distance to goal")
     ap.add_argument("--update_chunk", type=int, default=64, help="frames per forward pass during the update")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
@@ -143,7 +160,8 @@ def main() -> None:
         model.train()
         batch = []
         for _ in range(args.episodes):
-            batch.append(rollout_episode(model, tokenizer, rng.choice(envs), device, rng, args.max_steps))
+            batch.append(rollout_episode(model, tokenizer, rng.choice(envs), device, rng,
+                                         args.max_steps, shaping=args.shaping == "potential", reward_scale=args.reward_scale))
 
         states = [s for ep in batch for s in ep["states"]]
         masks = [m for ep in batch for m in ep["masks"]]
@@ -153,13 +171,48 @@ def main() -> None:
         old_values = torch.tensor([v for ep in batch for v in ep["old_values"]], device=device)
 
         advs, rets = [], []
-        for ep in batch:
-            a, r = gae(ep["rewards"], ep["old_values"])
-            advs += a
-            rets += r
+        if args.critic == "mc":
+            # Oracle-critic probe: throw away the learned value head and use discounted
+            # Monte-Carlo returns as both return target and advantage baseline.
+            for ep in batch:
+                g, per_step = 0.0, []
+                for r in reversed(ep["rewards"]):
+                    g = r + 0.99 * g
+                    per_step.append(g)
+                per_step.reverse()
+                rets += per_step
+                advs += per_step
+        else:
+            for ep in batch:
+                a, r = gae(ep["rewards"], ep["old_values"])
+                advs += a
+                rets += r
         advs = torch.tensor(advs, device=device)
         rets = torch.tensor(rets, device=device)
         advs = (advs - advs.mean()) / (advs.std() + 1e-8)
+
+        # ---- critic diagnostics: is the value head telling steps apart at all? ----
+        vals = torch.tensor([v for ep in batch for v in ep["old_values"]], device=device)
+        per_ep_std = []
+        for ep in batch:
+            v = torch.tensor(ep["old_values"], device=device)
+            per_ep_std.append(float(v.std(unbiased=False)) if v.numel() > 1 else 0.0)
+        ret_var = float(rets.var(unbiased=False))
+        explained = float(1 - ((rets - vals).var(unbiased=False) / ret_var)) if ret_var > 0 else 0.0
+        diag = {
+            "epoch": epoch,
+            "value_mean": float(vals.mean()),
+            "value_std_overall": float(vals.std(unbiased=False)),
+            "value_std_within_episode": float(sum(per_ep_std) / max(len(per_ep_std), 1)),
+            "return_mean": float(rets.mean()),
+            "explained_variance": explained,
+            "rollout_success": float(sum(ep["reached"] for ep in batch) / max(len(batch), 1)),
+            "shaping": args.shaping,
+            "init": args.init,
+        }
+        with open("results/ppo_diag.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(diag) + "\n")
+        print("[diag] " + json.dumps(diag))
 
         ids = pad_stack(states)
         attn = pad_stack(masks)
@@ -188,6 +241,8 @@ def main() -> None:
             policy_loss = policy_loss + args.kl_coef * kl.mean()
 
             value_loss = 0.5 * ((out["value"] - ret) ** 2).mean()
+            if args.critic == "mc":
+                value_loss = value_loss * 0.0  # oracle-critic probe: value head is not used
             loss = (policy_loss + args.vf_coef * value_loss) / max(1, (n + chunk - 1) // chunk)
             loss.backward()
 
@@ -217,3 +272,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

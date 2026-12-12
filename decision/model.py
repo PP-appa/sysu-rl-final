@@ -27,17 +27,21 @@ from model.model_minimind import MiniMindConfig, MiniMindForCausalLM  # noqa: E4
 
 
 class DecisionHeads(nn.Module):
-    def __init__(self, hidden_size: int, n_dirs: int = 4, n_scores: int = 5):
+    def __init__(self, hidden_size: int, n_dirs: int = 4, n_scores: int = 5, n_cells: int = 24):
         super().__init__()
         self.safety = nn.Linear(hidden_size, n_dirs)
         self.score = nn.Linear(hidden_size, n_scores)
         self.value = nn.Linear(hidden_size, 1)
+        # occupancy of the 24 cells in the 5x5 window: lets the controller update its
+        # map in one shot instead of only learning about the four adjacent cells.
+        self.cells = nn.Linear(hidden_size, n_cells)
 
     def forward(self, pooled: torch.Tensor) -> dict[str, torch.Tensor]:
         return {
             "safety_logits": self.safety(pooled),
             "score_logits": self.score(pooled),
             "value": self.value(pooled).squeeze(-1),
+            "cell_logits": self.cells(pooled),
         }
 
 
