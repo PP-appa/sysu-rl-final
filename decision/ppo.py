@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from decision.controller import choose  # noqa: E402
 from decision.data import load_rows  # noqa: E402
 from decision.maze_env import MazeEnv, load_envs  # noqa: E402
-from decision.model import DecisionModel, build_config  # noqa: E402
+from decision.model import DecisionModel, build_config, load_backbone  # noqa: E402
 from decision.sft import build_tokenizer  # noqa: E402
 
 N_LEVELS = 5
@@ -69,6 +69,18 @@ def rollout_episode(model, tokenizer, env: MazeEnv, device, rng: random.Random,
             "reached": env.reached, "steps": env.steps}
 
 
+def pad_stack(tensors: list[torch.Tensor], pad_value: int = 0) -> torch.Tensor:
+    """Right-pad each [1, L] tensor to the batch max length, then concatenate."""
+    max_len = max(t.size(1) for t in tensors)
+    padded = []
+    for t in tensors:
+        if t.size(1) < max_len:
+            fill = t.new_full((t.size(0), max_len - t.size(1)), pad_value)
+            t = torch.cat([t, fill], dim=1)
+        padded.append(t)
+    return torch.cat(padded)
+
+
 def gae(rewards, values, gamma=0.99, lam=0.95) -> tuple[list[float], list[float]]:
     """Backward pass over decision steps, same recursion as upstream GAE."""
     adv, last = [], 0.0
@@ -95,6 +107,7 @@ def main() -> None:
     ap.add_argument("--kl_coef", type=float, default=0.01)
     ap.add_argument("--vf_coef", type=float, default=0.5)
     ap.add_argument("--max_steps", type=int, default=40)
+    ap.add_argument("--update_chunk", type=int, default=64, help="frames per forward pass during the update")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
 
@@ -103,15 +116,21 @@ def main() -> None:
     config = build_config(args.weights)
 
     model = DecisionModel(config).to(device)
+    load_backbone(model, args.weights)  # rebuild the same architecture (QK-norm may be Identity)
     model.load_state_dict(torch.load(args.ckpt, map_location=device)["model"])
     ref = DecisionModel(config).to(device)
+    load_backbone(ref, args.weights)
     ref.load_state_dict(model.state_dict())
     ref.eval()
     for p in ref.parameters():
         p.requires_grad = False
 
     envs = load_envs(load_rows(Path(args.data_dir) / "train.jsonl"))
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    # Only the heads are optimised: 576 SFT states cannot carry a full-backbone PPO run,
+    # and freezing the backbone keeps the safety head from drifting away from its labels.
+    for p in model.backbone.parameters():
+        p.requires_grad = False
+    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr)
     rng = random.Random(0)
 
     for epoch in range(args.epochs):
@@ -136,32 +155,47 @@ def main() -> None:
         rets = torch.tensor(rets, device=device)
         advs = (advs - advs.mean()) / (advs.std() + 1e-8)
 
-        ids = torch.cat(states)
-        attn = torch.cat(masks)
-        out = model(ids, attn)
-        with torch.no_grad():
-            ref_out = ref(ids, attn)
+        ids = pad_stack(states)
+        attn = pad_stack(masks)
 
-        new_logp = logp_of(out["safety_logits"], acts, cands)
-        log_ratio = new_logp - old_logps
-        ratio = log_ratio.exp()
-        policy_loss = torch.max(-advs * ratio, -advs * ratio.clamp(1 - args.clip, 1 + args.clip)).mean()
-
-        # KL(current || reference) on the candidate distribution, k3 estimator
-        ref_logp = logp_of(ref_out["safety_logits"], acts, cands)
-        kl = (ref_logp - new_logp).exp() - (ref_logp - new_logp) - 1.0
-        policy_loss = policy_loss + args.kl_coef * kl.mean()
-
-        value_loss = 0.5 * ((out["value"] - rets) ** 2).mean()
-        loss = policy_loss + args.vf_coef * value_loss
+        # The rollout buffer can hold hundreds of frames; forward them in chunks so an
+        # 8 GB card does not run out of memory. Gradients accumulate over chunks.
         opt.zero_grad()
-        loss.backward()
+        chunk = max(1, args.update_chunk)
+        n = ids.size(0)
+        stats = {"loss": 0.0, "policy": 0.0, "value": 0.0, "kl": 0.0}
+        for start in range(0, n, chunk):
+            sl = slice(start, start + chunk)
+            out = model(ids[sl], attn[sl])
+            with torch.no_grad():
+                ref_out = ref(ids[sl], attn[sl])
+            a, c, old_lp = acts[sl], cands[sl], old_logps[sl]
+            adv, ret = advs[sl], rets[sl]
+
+            new_logp = logp_of(out["safety_logits"], a, c)
+            log_ratio = new_logp - old_lp
+            ratio = log_ratio.exp()
+            policy_loss = torch.max(-adv * ratio, -adv * ratio.clamp(1 - args.clip, 1 + args.clip)).mean()
+
+            ref_logp = logp_of(ref_out["safety_logits"], a, c)
+            kl = (ref_logp - new_logp).exp() - (ref_logp - new_logp) - 1.0
+            policy_loss = policy_loss + args.kl_coef * kl.mean()
+
+            value_loss = 0.5 * ((out["value"] - ret) ** 2).mean()
+            loss = (policy_loss + args.vf_coef * value_loss) / max(1, (n + chunk - 1) // chunk)
+            loss.backward()
+
+            stats["loss"] += loss.item()
+            stats["policy"] += policy_loss.item()
+            stats["value"] += value_loss.item()
+            stats["kl"] += kl.mean().item()
+
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
 
         success = sum(ep["reached"] for ep in batch) / max(len(batch), 1)
-        print(f"[ppo] epoch={epoch} loss={loss.item():.4f} policy={policy_loss.item():.4f} "
-              f"value={value_loss.item():.4f} kl={kl.mean().item():.4f} success={success:.2f}")
+        print(f"[ppo] epoch={epoch} loss={stats['loss']:.4f} policy={stats['policy']:.4f} "
+              f"value={stats['value']:.4f} kl={stats['kl']:.4f} success={success:.2f}")
 
     # greedy evaluation after training
     model.eval()
