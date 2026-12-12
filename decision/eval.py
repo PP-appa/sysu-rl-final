@@ -45,6 +45,7 @@ def main() -> None:
     ap.add_argument("--weights", default="weights/minimind2-small")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--episodes", type=int, default=44)
+    ap.add_argument("--json_out", default="", help="optional path to dump metrics as JSON")
     args = ap.parse_args()
 
     device = torch.device(args.device)
@@ -70,6 +71,9 @@ def main() -> None:
     avg_steps = sum(r["steps"] for r in results) / max(len(results), 1)
     reports["episodes"] = {"success_rate": success, "avg_steps": avg_steps, "n": len(results)}
     print(json.dumps(reports, ensure_ascii=False, indent=2))
+    if args.json_out:
+        Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.json_out).write_text(json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
