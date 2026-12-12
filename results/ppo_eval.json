@@ -1,0 +1,43 @@
+{
+  "train": {
+    "accuracy": 0.9809027777777778,
+    "per_direction": {
+      "clear_east": 0.9722222222222222,
+      "clear_north": 0.9861111111111112,
+      "clear_south": 0.9722222222222222,
+      "clear_west": 0.9930555555555556
+    }
+  },
+  "dev": {
+    "accuracy": 0.828125,
+    "per_direction": {
+      "clear_east": 0.8541666666666666,
+      "clear_north": 0.8125,
+      "clear_south": 0.8125,
+      "clear_west": 0.8333333333333334
+    }
+  },
+  "test": {
+    "accuracy": 0.8977272727272727,
+    "per_direction": {
+      "clear_east": 0.9090909090909091,
+      "clear_north": 0.8863636363636364,
+      "clear_south": 0.9090909090909091,
+      "clear_west": 0.8863636363636364
+    }
+  },
+  "ood": {
+    "accuracy": 0.90625,
+    "per_direction": {
+      "clear_east": 0.9375,
+      "clear_north": 0.9375,
+      "clear_south": 0.8125,
+      "clear_west": 0.9375
+    }
+  },
+  "episodes": {
+    "success_rate": 0.13636363636363635,
+    "avg_steps": 52.45454545454545,
+    "n": 44
+  }
+}

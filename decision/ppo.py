@@ -97,6 +97,8 @@ def gae(rewards, values, gamma=0.99, lam=0.95) -> tuple[list[float], list[float]
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default="out/decision_sft.pt")
+    ap.add_argument("--init", choices=["sft", "scratch"], default="sft",
+                    help="sft = start from the supervised heads; scratch = random heads (PPO-only baseline)")
     ap.add_argument("--data_dir", default="data/local_maze_v1")
     ap.add_argument("--weights", default="weights/minimind2-small")
     ap.add_argument("--out", default="out/decision_ppo.pt")
@@ -117,7 +119,11 @@ def main() -> None:
 
     model = DecisionModel(config).to(device)
     load_backbone(model, args.weights)  # rebuild the same architecture (QK-norm may be Identity)
-    model.load_state_dict(torch.load(args.ckpt, map_location=device)["model"])
+    if args.init == "sft":
+        model.load_state_dict(torch.load(args.ckpt, map_location=device)["model"])
+        print(f"[init] heads initialised from {args.ckpt}")
+    else:
+        print("[init] heads randomly initialised (PPO-only baseline)")
     ref = DecisionModel(config).to(device)
     load_backbone(ref, args.weights)
     ref.load_state_dict(model.state_dict())
