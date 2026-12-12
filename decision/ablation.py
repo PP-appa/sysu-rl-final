@@ -74,6 +74,11 @@ def run_episode(model, tokenizer, env: MazeEnv, device, variant: str, rng: rando
     wall_guess: set[tuple[int, int]] = set()
     threshold = 0.7 if variant != "greedy" else 0.5
     for _ in range(max_steps):
+        if variant == "random":
+            env.step(rng.randrange(4))
+            if env.reached:
+                break
+            continue
         probs = safety_probs_for(model, tokenizer, env.state_text(), device)
         if variant == "plan":
             for d, (dr, dc) in enumerate(DIRS):
@@ -125,7 +130,7 @@ def main() -> None:
 
     envs = load_envs(load_rows(Path(args.data_dir) / "test.jsonl"))[: args.episodes]
     report = {}
-    for variant in ("greedy", "memory", "plan"):
+    for variant in ("random", "greedy", "memory", "plan"):
         for seed in (0, 1, 2):
             rng = random.Random(seed)
             results = [run_episode(model, tokenizer, env, device, variant, rng, args.max_steps) for env in envs]
