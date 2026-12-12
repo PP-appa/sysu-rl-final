@@ -1,4 +1,4 @@
-"""Planner decoder: belief-map BFS driven by the legality head, with a risk veto.
+﻿"""Planner decoder: belief-map BFS driven by the legality head, with a risk veto.
 
 The experiments showed that a pure Choice-argmax policy is myopic (2.3%).  This decoder
 keeps the belief-map planner that already worked with the previous checkpoint and adds the
@@ -24,7 +24,7 @@ from decision.train3 import build_tokenizer, expected_level  # noqa: E402
 DIRS = ((0, 1), (-1, 0), (1, 0), (0, -1))
 
 
-def run_episode(model, tok, env, device, max_steps=80, risk_tau=2.5, use_risk=True):
+def run_episode(model, tok, env, device, max_steps=80, risk_tau=2.5, use_risk=True, wall_lo=0.3, wall_hi=0.7):
     env = MazeEnv(env.size, set(env.walls), env.goal, env.position, env.seed)
     visited: dict[tuple[int, int], int] = {}
     walls: set[tuple[int, int]] = set()
@@ -38,9 +38,9 @@ def run_episode(model, tok, env, device, max_steps=80, risk_tau=2.5, use_risk=Tr
         risk = expected_level(out["score_logits"])[0].cpu().tolist()
         for i, (dr, dc) in enumerate(DIRS):
             nxt = (env.position[0] + dr, env.position[1] + dc)
-            if safety[i] <= 0.3:
+            if safety[i] <= wall_lo:
                 walls.add(nxt)
-            elif safety[i] >= 0.7:
+            elif safety[i] >= wall_hi:
                 walls.discard(nxt)
         target = bfs_next_step(env.position, env.goal, env.size, walls, set(visited))
         action = None
@@ -71,6 +71,8 @@ def main():
     ap.add_argument("--max_steps", type=int, default=80)
     ap.add_argument("--risk_tau", type=float, default=2.5)
     ap.add_argument("--use_risk", type=int, default=1)
+    ap.add_argument("--wall_lo", type=float, default=0.3)
+    ap.add_argument("--wall_hi", type=float, default=0.7)
     ap.add_argument("--json_out", default="")
     ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
@@ -84,14 +86,15 @@ def main():
     model.eval()
 
     envs = load_envs(load_rows(Path(args.data_dir) / f"{args.split}.jsonl"))
-    res = [run_episode(model, tok, e, device, args.max_steps, args.risk_tau, bool(args.use_risk)) for e in envs]
+    res = [run_episode(model, tok, e, device, args.max_steps, args.risk_tau, bool(args.use_risk), args.wall_lo, args.wall_hi) for e in envs]
     by_size = {}
     for r in res:
         by_size.setdefault(r["size"], []).append(int(r["reached"]))
     report = {"split": args.split, "success": round(sum(r["reached"] for r in res) / max(len(res), 1), 4),
               "avg_steps": round(sum(r["steps"] for r in res) / max(len(res), 1), 1),
               "by_size": {k: round(sum(v) / len(v), 3) for k, v in sorted(by_size.items())},
-              "risk_tau": args.risk_tau, "use_risk": bool(args.use_risk)}
+              "risk_tau": args.risk_tau, "use_risk": bool(args.use_risk),
+              "wall_lo": args.wall_lo, "wall_hi": args.wall_hi}
     print(json.dumps(report, ensure_ascii=False))
     if args.json_out:
         Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)
@@ -100,3 +103,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

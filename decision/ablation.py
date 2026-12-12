@@ -29,9 +29,13 @@ from decision.sft import build_tokenizer  # noqa: E402
 def model_probs(model, tokenizer, text: str, device):
     """Return (per-direction passability, per-cell window occupancy)."""
     enc = tokenizer(text, truncation=True, max_length=256, return_tensors="pt")
-    out = model(enc["input_ids"].to(device), enc["attention_mask"].to(device))
+    out = model(enc["input_ids"].to(device), enc["attention_mask"].to(device),
+                torch.zeros(1, 7, device=device))
     safety = torch.sigmoid(out["safety_logits"])[0].tolist()
-    cells = torch.sigmoid(out["cell_logits"])[0].tolist()
+    if "cell_logits" in out:
+        cells = torch.sigmoid(out["cell_logits"])[0].tolist()
+    else:
+        cells = [0.5] * 24
     return safety, cells
 
 
