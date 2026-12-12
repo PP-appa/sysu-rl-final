@@ -134,7 +134,9 @@ def ppo_train_epoch(epoch, loader, iters, rollout_engine, ref_model, actor_sched
             last_idx = resp_lengths - 1  # [B]
             token_rewards[torch.arange(B, device=args.device)[valid_resp], last_idx[valid_resp]] += rewards[valid_resp]  # 末尾加外部奖励
 
-            gen_len = old_resp_values.size(1); lastgaelam = torch.zeros(B, device=args.device); advs_rev = []
+            # [项目注释] GAE（广义优势估计）：先从最后一步往前算，算出后面每一步“比预期好的程度”，
+        # 再按折扣累计到前面，得到前面每一步“好的程度”。这样句末才给一次奖励，也能分摊到每一步上。
+        gen_len = old_resp_values.size(1); lastgaelam = torch.zeros(B, device=args.device); advs_rev = []
             for t in reversed(range(gen_len)):
                 nv = old_resp_values[:, t + 1] if t < gen_len - 1 else 0.0
                 delta = token_rewards[:, t] + args.gamma * nv - old_resp_values[:, t]
@@ -171,6 +173,8 @@ def ppo_train_epoch(epoch, loader, iters, rollout_engine, ref_model, actor_sched
                     aux_loss = res.aux_loss if lm_config.use_moe else torch.tensor(0.0, device=args.device)
                     mb_resp_logp = F.log_softmax(res.logits[:, :-1], dim=-1).gather(2, labels[inds].unsqueeze(-1)).squeeze(-1).gather(1, logp_pos[inds])
 
+                # [项目注释] Clip Loss：先用新概率除以旧概率得到 ratio，再把 ratio 限制在 1±clip 范围内，
+                # 防止一次更新太多、把已经学会的东西改坏。
                 log_ratio = mb_resp_logp - old_resp_logp[inds]
 
                 # 可开关的诊断：观察首轮首个 minibatch 的 mb 与 old logp 差异。

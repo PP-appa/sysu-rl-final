@@ -247,6 +247,9 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         if self.config.tie_word_embeddings: self.model.embed_tokens.weight = self.lm_head.weight
         self.post_init()
 
+    # [项目注释] 正常的前向传播：token id 先过 embedding，再过 8 层 transformer，最后归一化，
+    # 得到每个位置的隐藏表示；lm_head 把隐藏表示映射成词表上的分数（logits）；
+    # 算 loss 时把 logits 和 labels 错开一位做交叉熵——第 t 个位置预测第 t+1 个 token。
     def forward(self, input_ids, attention_mask=None, past_key_values=None, use_cache=False, logits_to_keep=0, labels=None, **kwargs):
         hidden_states, past_key_values, aux_loss = self.model(input_ids, attention_mask, past_key_values, use_cache, **kwargs)
         slice_indices = slice(-logits_to_keep, None) if isinstance(logits_to_keep, int) else logits_to_keep
