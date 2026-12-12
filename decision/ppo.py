@@ -1,0 +1,179 @@
+"""PPO fine-tuning on decision steps (the token sequence is replaced by maze steps).
+
+Differences from the upstream token-level PPO (see minimind/trainer/train_ppo.py):
+
+* one "action" = one direction, not one token; there is no generation loop;
+* the reward comes from the maze environment, not from a reward model;
+* GAE runs over decision steps T (an episode), not over response tokens.
+
+Kept from upstream: old log-prob anchoring, ratio clipping, KL to the reference model,
+clipped value loss and advantage normalisation.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from decision.controller import choose  # noqa: E402
+from decision.data import load_rows  # noqa: E402
+from decision.maze_env import MazeEnv, load_envs  # noqa: E402
+from decision.model import DecisionModel, build_config  # noqa: E402
+from decision.sft import build_tokenizer  # noqa: E402
+
+N_LEVELS = 5
+
+
+def logp_of(chosen_logits: torch.Tensor, actions: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
+    """Log-probability of the chosen action under a masked softmax over candidates."""
+    logits = chosen_logits.masked_fill(masks <= 0, -1e9)
+    logp = torch.log_softmax(logits, dim=-1)
+    return logp.gather(1, actions.unsqueeze(1)).squeeze(1)
+
+
+@torch.no_grad()
+def rollout_episode(model, tokenizer, env: MazeEnv, device, rng: random.Random,
+                    max_steps: int = 40, temperature: float = 1.0) -> dict:
+    env = MazeEnv(env.size, set(env.walls), env.goal, env.position, env.seed)
+    states, masks, acts, cand_masks, rewards, old_logps, old_values = [], [], [], [], [], [], []
+    for _ in range(max_steps):
+        text = env.state_text()
+        enc = tokenizer(text, truncation=True, max_length=256, return_tensors="pt")
+        ids, attn = enc["input_ids"].to(device), enc["attention_mask"].to(device)
+        out = model(ids, attn)
+        probs = torch.sigmoid(out["safety_logits"])[0].tolist()
+        legal = [i for i, p in enumerate(probs) if p >= 0.5]
+        cand = torch.zeros(4, device=device)
+        cand[legal if legal else list(range(4))] = 1.0
+        logits = out["safety_logits"][0].masked_fill(cand <= 0, -1e9) / temperature
+        action = torch.distributions.Categorical(logits=logits).sample().item()
+        moved, reached = env.step(action)
+        reward = env.reward(moved, reached)
+        states.append(ids)
+        masks.append(attn)
+        acts.append(action)
+        cand_masks.append(cand)
+        rewards.append(reward)
+        old_logps.append(logp_of(out["safety_logits"], torch.tensor([action], device=device), cand.unsqueeze(0)).item())
+        old_values.append(out["value"].item())
+        if env.done:
+            break
+    return {"states": states, "masks": masks, "actions": acts, "cand_masks": cand_masks,
+            "rewards": rewards, "old_logps": old_logps, "old_values": old_values,
+            "reached": env.reached, "steps": env.steps}
+
+
+def gae(rewards, values, gamma=0.99, lam=0.95) -> tuple[list[float], list[float]]:
+    """Backward pass over decision steps, same recursion as upstream GAE."""
+    adv, last = [], 0.0
+    for t in reversed(range(len(rewards))):
+        next_value = values[t + 1] if t + 1 < len(values) else 0.0
+        delta = rewards[t] + gamma * next_value - values[t]
+        last = delta + gamma * lam * last
+        adv.append(last)
+    adv.reverse()
+    returns = [a + v for a, v in zip(adv, values)]
+    return adv, returns
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ckpt", default="out/decision_sft.pt")
+    ap.add_argument("--data_dir", default="data/local_maze_v1")
+    ap.add_argument("--weights", default="weights/minimind2-small")
+    ap.add_argument("--out", default="out/decision_ppo.pt")
+    ap.add_argument("--episodes", type=int, default=32)
+    ap.add_argument("--epochs", type=int, default=2)
+    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--clip", type=float, default=0.2)
+    ap.add_argument("--kl_coef", type=float, default=0.01)
+    ap.add_argument("--vf_coef", type=float, default=0.5)
+    ap.add_argument("--max_steps", type=int, default=40)
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    args = ap.parse_args()
+
+    device = torch.device(args.device)
+    tokenizer = build_tokenizer(args.weights)
+    config = build_config(args.weights)
+
+    model = DecisionModel(config).to(device)
+    model.load_state_dict(torch.load(args.ckpt, map_location=device)["model"])
+    ref = DecisionModel(config).to(device)
+    ref.load_state_dict(model.state_dict())
+    ref.eval()
+    for p in ref.parameters():
+        p.requires_grad = False
+
+    envs = load_envs(load_rows(Path(args.data_dir) / "train.jsonl"))
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    rng = random.Random(0)
+
+    for epoch in range(args.epochs):
+        model.train()
+        batch = []
+        for _ in range(args.episodes):
+            batch.append(rollout_episode(model, tokenizer, rng.choice(envs), device, rng, args.max_steps))
+
+        states = [s for ep in batch for s in ep["states"]]
+        masks = [m for ep in batch for m in ep["masks"]]
+        acts = torch.tensor([a for ep in batch for a in ep["actions"]], device=device)
+        cands = torch.stack([c for ep in batch for c in ep["cand_masks"]])
+        old_logps = torch.tensor([l for ep in batch for l in ep["old_logps"]], device=device)
+        old_values = torch.tensor([v for ep in batch for v in ep["old_values"]], device=device)
+
+        advs, rets = [], []
+        for ep in batch:
+            a, r = gae(ep["rewards"], ep["old_values"])
+            advs += a
+            rets += r
+        advs = torch.tensor(advs, device=device)
+        rets = torch.tensor(rets, device=device)
+        advs = (advs - advs.mean()) / (advs.std() + 1e-8)
+
+        ids = torch.cat(states)
+        attn = torch.cat(masks)
+        out = model(ids, attn)
+        with torch.no_grad():
+            ref_out = ref(ids, attn)
+
+        new_logp = logp_of(out["safety_logits"], acts, cands)
+        log_ratio = new_logp - old_logps
+        ratio = log_ratio.exp()
+        policy_loss = torch.max(-advs * ratio, -advs * ratio.clamp(1 - args.clip, 1 + args.clip)).mean()
+
+        # KL(current || reference) on the candidate distribution, k3 estimator
+        ref_logp = logp_of(ref_out["safety_logits"], acts, cands)
+        kl = (ref_logp - new_logp).exp() - (ref_logp - new_logp) - 1.0
+        policy_loss = policy_loss + args.kl_coef * kl.mean()
+
+        value_loss = 0.5 * ((out["value"] - rets) ** 2).mean()
+        loss = policy_loss + args.vf_coef * value_loss
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+
+        success = sum(ep["reached"] for ep in batch) / max(len(batch), 1)
+        print(f"[ppo] epoch={epoch} loss={loss.item():.4f} policy={policy_loss.item():.4f} "
+              f"value={value_loss.item():.4f} kl={kl.mean().item():.4f} success={success:.2f}")
+
+    # greedy evaluation after training
+    model.eval()
+    with torch.no_grad():
+        results = [rollout_episode(model, tokenizer, env, device, rng, args.max_steps, temperature=0.01)
+                   for env in load_envs(load_rows(Path(args.data_dir) / "test.jsonl"))[:44]]
+    success = sum(r["reached"] for r in results) / max(len(results), 1)
+    print("[ppo] eval " + json.dumps({"success_rate": success,
+                                       "avg_steps": sum(r["steps"] for r in results) / max(len(results), 1)}))
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"model": model.state_dict(), "config": config.to_dict()}, args.out)
+
+
+if __name__ == "__main__":
+    main()

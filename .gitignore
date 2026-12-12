@@ -1,0 +1,8 @@
+﻿__pycache__/
+*.pyc
+out/
+weights/
+data/
+*.pth
+*.pt
+!*.pt.example
