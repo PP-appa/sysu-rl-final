@@ -27,6 +27,9 @@ warnings.filterwarnings('ignore')
 
 
 # 自定义的Critic模型，继承自MiniMindLM
+# [项目注释] Critic（估值模型）：没有另写一个网络，而是继承 Actor，骨干部分完全共用；
+# 只新增一层线性层 value_head，把每个位置 512 维的隐藏表示压成 1 维，输出该位置的预估价值。
+# 作用：为 PPO 的 GAE 提供每一步的价值估计（value）。
 class CriticModel(MiniMindForCausalLM):
     def __init__(self, params):
         super().__init__(params)
