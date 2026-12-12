@@ -119,7 +119,13 @@ def rollout_success(env: MazeEnv, rng: random.Random, budget: int, dist_map: dic
 
 
 def score_label(env: MazeEnv, action: int, rng: random.Random, dist_map: dict) -> float:
-    """P(no progress within K_HORIZON steps | first action = action)."""
+    """P(no progress within K_HORIZON steps | first action = action, then careless play).
+
+    The continuation policy here is *random legal moves* rather than the greedy reference:
+    with a near-optimal continuation almost every action makes progress, so the risk label
+    collapses to ~0 and carries no information.  Random continuation asks "how bad can it
+    get if I take this action and then act carelessly", which has real variance.
+    """
     bad = 0
     for _ in range(K_SAMPLES):
         e = MazeEnv(env.size, set(env.walls), env.goal, env.position, env.seed)
@@ -129,7 +135,8 @@ def score_label(env: MazeEnv, action: int, rng: random.Random, dist_map: dict) -
         for _ in range(K_HORIZON - 1):
             if progressed or e.done:
                 break
-            e.step(oracle_greedy_action(e, rng, dist_map))
+            legal = [i for i in range(4) if e.is_free(e.target(i))]
+            e.step(rng.choice(legal) if legal else 0)
             if dist_map.get(e.position, 10 ** 6) < d0:
                 progressed = True
                 break

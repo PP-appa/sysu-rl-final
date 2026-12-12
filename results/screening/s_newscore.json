@@ -1,0 +1,17 @@
+{
+  "dev": {
+    "choice_acc": 0.4792,
+    "noul_brier": 0.2007,
+    "score_mae": 1.0061,
+    "safety_acc": 0.901
+  },
+  "test": {
+    "choice_acc": 0.4773,
+    "noul_brier": 0.088,
+    "score_mae": 0.9949,
+    "safety_acc": 0.9432
+  },
+  "steps": 270,
+  "tag": "s_newscore",
+  "goal_delta": 1
+}
