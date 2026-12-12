@@ -1,4 +1,4 @@
-"""Train the three reported heads (Choice / Noul / Score) plus the auxiliary legality head.
+﻿"""Train the three reported heads (Choice / Noul / Score) plus the auxiliary legality head.
 
 Screening-friendly: every method is a flag, so a run is one command and one JSON result.
 """
@@ -125,8 +125,12 @@ def main():
     ap.add_argument("--goal_delta", type=int, default=1, help="1 = feed goal delta to the choice head")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--tag", default="run")
+    ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
+    torch.manual_seed(args.seed)
+    import random as _random
+    _random.seed(args.seed)
     device = torch.device(args.device)
     tok = build_tokenizer(args.weights)
     cfg = build_config(args.weights)
@@ -189,4 +193,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

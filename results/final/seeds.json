@@ -1,0 +1,23 @@
+{
+  "seeds": [
+    {
+      "seed": 0,
+      "ckpt": "out/heads_ppo.pt",
+      "success": 0.5
+    },
+    {
+      "seed": 1,
+      "ckpt": "out/heads_seed1_dagger.pt",
+      "success": 0.5455
+    },
+    {
+      "seed": 2,
+      "ckpt": "out/heads_seed2_dagger.pt",
+      "success": 0.5
+    }
+  ],
+  "budget": 120,
+  "split": "test",
+  "mean": 0.5152,
+  "std": 0.0214
+}

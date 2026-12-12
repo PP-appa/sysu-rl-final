@@ -1,4 +1,4 @@
-"""Compare controllers on the same trained checkpoint (ablation helper).
+﻿"""Compare controllers on the same trained checkpoint (ablation helper).
 
 Variants
 --------
@@ -151,6 +151,7 @@ def main() -> None:
     ap.add_argument("--weights", default="weights/minimind2-small")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--episodes", type=int, default=44)
+    ap.add_argument("--split", default="test")
     ap.add_argument("--variants", nargs="+", default=["oracle", "random", "greedy", "memory", "plan", "plan2"])
     ap.add_argument("--max_steps", type=int, default=300,
                     help="step budget per episode; 6 of the 44 test mazes need >80 steps on the shortest path")
@@ -165,7 +166,7 @@ def main() -> None:
     model.load_state_dict(torch.load(args.ckpt, map_location=device)["model"])
     model.eval()
 
-    envs = load_envs(load_rows(Path(args.data_dir) / "test.jsonl"))[: args.episodes]
+    envs = load_envs(load_rows(Path(args.data_dir) / f"{args.split}.jsonl"))[: args.episodes]
     report = {}
     for variant in args.variants:
         for seed in (0, 1, 2):
@@ -189,4 +190,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 

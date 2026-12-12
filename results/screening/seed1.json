@@ -1,0 +1,17 @@
+{
+  "dev": {
+    "choice_acc": 0.4792,
+    "noul_brier": 0.1907,
+    "score_mae": 0.2625,
+    "safety_acc": 0.9115
+  },
+  "test": {
+    "choice_acc": 0.4545,
+    "noul_brier": 0.095,
+    "score_mae": 0.2532,
+    "safety_acc": 0.9489
+  },
+  "steps": 270,
+  "tag": "seed1",
+  "goal_delta": 1
+}

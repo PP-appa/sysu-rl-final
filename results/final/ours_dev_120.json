@@ -1,0 +1,14 @@
+{
+  "split": "dev",
+  "success": 0.2708,
+  "avg_steps": 93.1,
+  "by_size": {
+    "8": 0.375,
+    "16": 0.375,
+    "32": 0.062
+  },
+  "risk_tau": 2.5,
+  "use_risk": true,
+  "wall_lo": 0.3,
+  "wall_hi": 0.7
+}

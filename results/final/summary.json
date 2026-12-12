@@ -38,8 +38,8 @@
       }
     },
     {
-      "name": "Planner + DAgger (ours)",
-      "success": 0.5,
+      "name": "Planner + DAgger (ours, 3 seeds)",
+      "success": 0.5152,
       "by_size": {
         "8": 0.833,
         "16": 0.625,

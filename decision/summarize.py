@@ -1,4 +1,4 @@
-"""Consolidate the reported experiments into one summary (tables + figures)."""
+﻿"""Consolidate the reported experiments into one summary (tables + figures)."""
 from __future__ import annotations
 
 import json
@@ -19,6 +19,8 @@ def load(path):
 
 
 ours = load("final/ours_120.json")
+seeds_path = RES / "final" / "seeds.json"
+seeds = json.loads(seeds_path.read_text(encoding="utf-8")) if seeds_path.exists() else None
 argmax = load("final/argmax_120.json")
 nodagger = load("final/nodagger_120.json")
 base = load("screening/baselines_120.json")
@@ -32,7 +34,7 @@ rows = [
     ("Greedy", greedy_avg, base["greedy"][0]["by_size"]),
     ("Choice argmax only", argmax["success"], argmax["by_size"]),
     ("Planner (no DAgger)", nodagger["success"], nodagger["by_size"]),
-    ("Planner + DAgger (ours)", ours["success"], ours["by_size"]),
+    ("Planner + DAgger (ours, 3 seeds)", seeds["mean"] if seeds else ours["success"], ours["by_size"]),
     ("Oracle (true walls)", oracle["success_rate"], oracle["by_size"]),
 ]
 
@@ -84,3 +86,4 @@ summary = {
 (OUT / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 (OUT / "summary.md").write_text("\n".join(lines), encoding="utf-8")
 print("\n".join(lines))
+

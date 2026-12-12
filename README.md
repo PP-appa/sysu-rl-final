@@ -85,19 +85,21 @@ python decision/ppo.py --ckpt out/decision_sft.pt
 | Greedy（规则基线） | 31.8% | 66.7% | 18.8% | 18.8% |
 | Choice argmax（纯模型策略） | 2.3% | 8.3% | 0.0% | 0.0% |
 | Planner 解码（无 DAgger） | 38.6% | 83.3% | 37.5% | 6.2% |
-| **Planner + DAgger（本方案）** | **50.0%** | 83.3% | 62.5% | 12.5% |
+| **Planner + DAgger（本方案，3 seeds）** | **51.5% ± 2.1** | 83.3% | 62.5% | 12.5% |
 | Oracle（真实墙 BFS） | 86.4% | 100% | 100% | 62.5% |
 
 模型输出指标（test）：
 
-| 输出 | 指标 |
-| --- | --- |
-| Choice | 与 BFS 老师 top-1 一致率 45-48%（DAgger 后 dev 62.5%） |
-| Noul | Brier 0.088-0.096 |
-| Score | 期望等级 MAE 0.24-0.28；**无决策增益**，未接入解码 |
-| 合法性（辅助头） | 94.9%（planner 的主要信息来源） |
+| 输出 | 指标 | 值 |
+| --- | --- | --- |
+| Choice | 与 BFS 老师 top-1 | 36.4%（test）/ 62.5%（dev，DAgger 后） |
+| Noul | Brier / ECE / AUC | 0.100 / 0.101 / 0.890 |
+| Score | Brier / ECE / AUC | 0.842 / 0.904 / **0.266** |
+| 合法性（辅助头） | accuracy | 94.9% |
 
-图表：esults/final/fig_success.png\、esults/final/fig_by_size.png\。
+泛化：dev 45.8%（48 个迷宫）、ood 18.8%（16 个 50×50 迷宫）。
+
+图表：`results/final/fig_success.png`、`results/final/fig_by_size.png`。
 
 > 关键发现：纯 Choice 策略（2.3%）会被局部视野困住，必须由解码层补长程信息；
-> DAgger 把 planner 从 38.6% 提到 50.0%；Score 的三种标签定义均未学到可用信号。
+> DAgger 把 planner 从 38.6% 提到 50.0%；Score 的三种标签定义均未学到可用信号（AUC 0.266 < 0.5）。

@@ -1,0 +1,42 @@
+{
+  "train": {
+    "choice_acc": 0.8681,
+    "safety_acc": 0.9844,
+    "noul_brier": 0.0202,
+    "noul_ece": 0.0489,
+    "noul_auc": 0.9977,
+    "score_brier": 0.8424,
+    "score_ece": 0.8993,
+    "score_auc": 0.3562
+  },
+  "dev": {
+    "choice_acc": 0.625,
+    "safety_acc": 0.9323,
+    "noul_brier": 0.1912,
+    "noul_ece": 0.2608,
+    "noul_auc": 0.5553,
+    "score_brier": 0.8571,
+    "score_ece": 0.916,
+    "score_auc": 0.1993
+  },
+  "test": {
+    "choice_acc": 0.3636,
+    "safety_acc": 0.9489,
+    "noul_brier": 0.1,
+    "noul_ece": 0.1005,
+    "noul_auc": 0.8904,
+    "score_brier": 0.8421,
+    "score_ece": 0.9041,
+    "score_auc": 0.2657
+  },
+  "ood": {
+    "choice_acc": 0.5625,
+    "safety_acc": 0.9062,
+    "noul_brier": 0.2782,
+    "noul_ece": 0.3283,
+    "noul_auc": 0.746,
+    "score_brier": 0.8487,
+    "score_ece": 0.9093,
+    "score_auc": 0.0403
+  }
+}
