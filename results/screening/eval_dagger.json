@@ -1,0 +1,12 @@
+{
+  "split": "test",
+  "success": 0.0455,
+  "avg_steps": 76.5,
+  "by_size": {
+    "8": 0.167,
+    "16": 0.0,
+    "32": 0.0
+  },
+  "safety_mask": false,
+  "risk_beta": 0.0
+}

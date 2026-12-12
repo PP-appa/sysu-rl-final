@@ -1,4 +1,4 @@
-"""MiniMind backbone adapted into a decision model.
+﻿"""MiniMind backbone adapted into a decision model.
 
 The LLM is used without generation: one forward pass turns the 5x5 map text into a
 pooled hidden state, and three small heads read that state:
@@ -27,22 +27,24 @@ from model.model_minimind import MiniMindConfig, MiniMindForCausalLM  # noqa: E4
 
 
 class DecisionHeads(nn.Module):
-    def __init__(self, hidden_size: int, n_dirs: int = 4, n_scores: int = 5, n_cells: int = 24):
+    def __init__(self, hidden_size: int, n_dirs: int = 4, n_levels: int = 5):
         super().__init__()
+        # auxiliary legality head (supervised by the public 4-boolean labels)
         self.safety = nn.Linear(hidden_size, n_dirs)
-        self.score = nn.Linear(hidden_size, n_scores)
-        self.value = nn.Linear(hidden_size, 1)
-        # occupancy of the 24 cells in the 5x5 window: lets the controller update its
-        # map in one shot instead of only learning about the four adjacent cells.
-        self.cells = nn.Linear(hidden_size, n_cells)
+        # the three reported outputs
+        self.choice = nn.Linear(hidden_size + 7, n_dirs)   # + goal delta / remaining / visit counts
+        self.noul = nn.Linear(hidden_size, 1)              # P(task success)
+        self.score = nn.Linear(hidden_size, n_dirs * n_levels)  # per-action risk levels
 
-    def forward(self, pooled: torch.Tensor) -> dict[str, torch.Tensor]:
-        return {
+    def forward(self, pooled: torch.Tensor, goal_delta: torch.Tensor) -> dict[str, torch.Tensor]:
+        gd = goal_delta.to(pooled.dtype)
+        out = {
             "safety_logits": self.safety(pooled),
-            "score_logits": self.score(pooled),
-            "value": self.value(pooled).squeeze(-1),
-            "cell_logits": self.cells(pooled),
+            "choice_logits": self.choice(torch.cat([pooled, gd], dim=-1)),
+            "noul_logit": self.noul(pooled).squeeze(-1),
+            "score_logits": self.score(pooled).view(pooled.size(0), 4, 5),
         }
+        return out
 
 
 class DecisionModel(nn.Module):
@@ -62,9 +64,11 @@ class DecisionModel(nn.Module):
         pooled = hidden[torch.arange(hidden.size(0), device=hidden.device), last]
         return pooled
 
-    def forward(self, input_ids, attention_mask) -> dict[str, torch.Tensor]:
+    def forward(self, input_ids, attention_mask, goal_delta=None) -> dict[str, torch.Tensor]:
         pooled = self.encode(input_ids, attention_mask)
-        out = self.heads(pooled)
+        if goal_delta is None:
+            goal_delta = torch.zeros(pooled.size(0), 2, device=pooled.device)
+        out = self.heads(pooled, goal_delta)
         out["pooled"] = pooled
         return out
 
@@ -133,3 +137,4 @@ __all__ = [
     "score_value",
     "F",
 ]
+
