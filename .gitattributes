@@ -1,0 +1,6 @@
+results/v4/*.csv text eol=lf
+results/v4/*.jsonl text eol=lf
+results/v4/*.html text eol=lf
+*.safetensors binary
+*.gz binary
+*.png binary

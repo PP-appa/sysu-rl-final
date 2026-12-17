@@ -1,4 +1,4 @@
-﻿"""MiniMind backbone adapted into a decision model.
+"""MiniMind backbone adapted into a decision model.
 
 The LLM is used without generation: one forward pass turns the 5x5 map text into a
 pooled hidden state, and three small heads read that state:
@@ -67,7 +67,7 @@ class DecisionModel(nn.Module):
     def forward(self, input_ids, attention_mask, goal_delta=None) -> dict[str, torch.Tensor]:
         pooled = self.encode(input_ids, attention_mask)
         if goal_delta is None:
-            goal_delta = torch.zeros(pooled.size(0), 2, device=pooled.device)
+            goal_delta = pooled.new_zeros((pooled.size(0), self.heads.choice.in_features - pooled.size(-1)))
         out = self.heads(pooled, goal_delta)
         out["pooled"] = pooled
         return out

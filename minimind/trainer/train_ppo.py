@@ -27,7 +27,7 @@ warnings.filterwarnings('ignore')
 
 
 # 自定义的Critic模型，继承自MiniMindLM
-# [项目注释] Critic（估值模型）：没有另写一个网络，而是继承 Actor，骨干部分完全共用；
+# [项目注释] Critic（估值模型）：复用 Actor 的类结构，另建实例和参数，训练中并不与 Actor 共享同一份骨干；
 # 只新增一层线性层 value_head，把每个位置 512 维的隐藏表示压成 1 维，输出该位置的预估价值。
 # 作用：为 PPO 的 GAE 提供每一步的价值估计（value）。
 class CriticModel(MiniMindForCausalLM):
@@ -135,8 +135,8 @@ def ppo_train_epoch(epoch, loader, iters, rollout_engine, ref_model, actor_sched
             token_rewards[torch.arange(B, device=args.device)[valid_resp], last_idx[valid_resp]] += rewards[valid_resp]  # 末尾加外部奖励
 
             # [项目注释] GAE（广义优势估计）：先从最后一步往前算，算出后面每一步“比预期好的程度”，
-        # 再按折扣累计到前面，得到前面每一步“好的程度”。这样句末才给一次奖励，也能分摊到每一步上。
-        gen_len = old_resp_values.size(1); lastgaelam = torch.zeros(B, device=args.device); advs_rev = []
+            # 再按折扣累计到前面，得到前面每一步“好的程度”。这样句末才给一次奖励，也能分摊到每一步上。
+            gen_len = old_resp_values.size(1); lastgaelam = torch.zeros(B, device=args.device); advs_rev = []
             for t in reversed(range(gen_len)):
                 nv = old_resp_values[:, t + 1] if t < gen_len - 1 else 0.0
                 delta = token_rewards[:, t] + args.gamma * nv - old_resp_values[:, t]
@@ -174,7 +174,7 @@ def ppo_train_epoch(epoch, loader, iters, rollout_engine, ref_model, actor_sched
                     mb_resp_logp = F.log_softmax(res.logits[:, :-1], dim=-1).gather(2, labels[inds].unsqueeze(-1)).squeeze(-1).gather(1, logp_pos[inds])
 
                 # [项目注释] Clip Loss：先用新概率除以旧概率得到 ratio，再把 ratio 限制在 1±clip 范围内，
-                # 防止一次更新太多、把已经学会的东西改坏。
+                # 取未裁剪与裁剪目标的较小值，限制有利方向的过度更新，不保证所有 ratio 都落在区间内。
                 log_ratio = mb_resp_logp - old_resp_logp[inds]
 
                 # 可开关的诊断：观察首轮首个 minibatch 的 mb 与 old logp 差异。
@@ -378,6 +378,7 @@ if __name__ == "__main__":
     # ========== 5. 初始化模型和数据 ==========
     base_weight = args.from_weight
     # Actor模型
+    # [项目注释] Actor 负责生成动作分布。上游动作是词元，Maze 版本改为东、北、南、西四个动作。
     actor_model, tokenizer = init_model(lm_config, base_weight, device=args.device)
     ref_model, _ = init_model(lm_config, base_weight, device=args.device)
     ref_model = ref_model.eval().requires_grad_(False)

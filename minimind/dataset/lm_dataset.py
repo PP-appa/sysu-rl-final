@@ -88,6 +88,8 @@ class SFTDataset(Dataset):
             tools=tools
         )
 
+    # [项目注释] 只保留助手回答对应的监督目标，其余标签设为 -100，交叉熵会跳过这些位置。
+    # Maze 版直接对公开 gold 四个方向做 BCE，另用训练地图生成最短路动作监督。
     def generate_labels(self, input_ids):
         labels = [-100] * len(input_ids)
         i = 0

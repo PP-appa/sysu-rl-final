@@ -1,0 +1,59 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maze · 实验复核</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f6;color:#163043;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}header{background:#102e3d;color:white;padding:24px max(4vw,16px)}header small{color:#8ee3d4;letter-spacing:2px}h1{font-size:27px;margin:4px 0}p{margin:5px 0}main{max-width:1460px;margin:auto;padding:22px 3vw}section,aside{border:1px solid #dce3e6;background:white;border-radius:12px;overflow:hidden}section{padding:24px}nav,.flex,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}nav{margin-bottom:16px}input,button,select{font:inherit;border:1px solid #c8d4da;padding:7px 11px;border-radius:7px;background:white;color:inherit}button,select{cursor:pointer}button:hover,button:focus{background:#e9f3f0}input[type=search]{min-width:160px;flex:1}input[type=range]{flex:1;min-width:80px;accent-color:#157c70;padding:0}.grid{display:grid;grid-template-columns:minmax(270px,32%) minmax(0,1fr);gap:18px;align-items:start}aside{max-height:83vh;overflow:auto}aside button{width:100%;border:0;text-align:left;border-radius:0;border-bottom:1px solid #edf0f2;padding:13px 16px;font-size:14px;display:block}aside button.on{background:#e5f3ee;box-shadow:inset 4px 0 #08796a}small,.sub{font-size:13px;color:#546b76}.tag{font-weight:600;font-size:13px;color:#086b5e}.row{justify-content:space-between}h2{margin:6px 0 12px;font-size:22px;line-height:1.42}h3{font-size:17px;margin:20px 0 8px}.stats{display:grid;grid-template-columns:repeat(3,1fr);margin:18px 0;gap:8px}.stats div{background:#f2f6f8;padding:13px;border-radius:8px;min-width:0;overflow-wrap:anywhere}.stats b{display:block;font-size:26px}.pos{color:#087667}.neg{color:#af461b}.zero{color:#526878}code{font:13px Consolas,monospace;word-break:break-word}.note{background:#fff7e8;padding:12px;border-radius:8px;color:#714919;margin-top:14px;font-size:14px}.boards{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:12px auto}.boards>div{text-align:center}canvas{display:block;width:100%;max-width:315px;margin:8px auto;border-radius:5px}.trail{border-top:1px solid #dae4e6;margin-top:17px}.foot{margin:16px 0;color:#536875;font-size:13px}#delta{margin-top:6px}label{font-size:14px}#count{color:#5c717b;font-size:13px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}aside{max-height:190px}section{padding:15px}.stats div{padding:8px}.stats b{font-size:19px}.stats code{font-size:11px}.boards{gap:8px}h2{font-size:19px}}
+</style>
+<header><small>B2　/　MINIMIND　 ·　 NANOJEV MAZE</small><h1>实验复核台</h1><p>同一张地图，同一个种子，核对一个改动带来的差异。</p></header>
+<main><nav><select aria-label="评测集" id="split"><option value="test">Test · 44 张</option><option value="dev">Dev · 48 张</option><option value="ood">OOD · 16 张</option></select>
+<select aria-label="类别" id="family"><option value="">全部模块</option></select><input id="q" type="search" placeholder="输入编号、问题或方法名，例如 E41 或 Score"><span id="count"></span></nav>
+<div class="grid"><aside id="list"></aside><section><div id="info"></div>
+<div id="trail" class="trail"><h3>轨迹对照</h3><div class="flex"><label>种子 <select id="seed"></select></label><label>地图 <select id="maze"></select></label>
+<button id="next">下一张胜负不同的图</button></div><p class="sub" id="hint"></p>
+<div class="boards"><div><strong id="left"></strong><canvas width="640" height="640" id="a"></canvas><div class="sub" id="sa"></div></div><div><strong id="right"></strong><canvas width="640" height="640" id="b"></canvas><div class="sub" id="sb"></div></div></div>
+<div class="flex"><button id="back">−1</button><input id="t" type="range" min="0" max="120" value="120" aria-label="回放步数"><button id="forward">+1</button><b id="time"></b></div>
+<p class="sub">橙色为终点，圆点为当前位置。全图仅用于复盘，策略执行时每步可见 5 × 5 窗口。到达终点的一方停在原地。</p></div></section></div>
+<div class="foot">固定 120 步，训练种子 0–4。差值为实验组减对照组。每张图先平均五个种子，再按地图有放回抽样 10,000 次。区间未对多重比较作校正。轨迹回放只展示公开 test 集。数据来源为 results/v4 中的逐局记录。</div></main>
+<script>
+const data=__PAYLOAD__, $=id=>document.getElementById(id);
+let current="E01",r;const pct=x=>(100*x).toFixed(1)+"%",s=(x,n=1)=>(x>1e-8?"+":"")+x.toFixed(n),col=x=>x>1e-8?"pos":x< -1e-8?"neg":"zero";
+for(const f of new Set(data.rows.map(x=>x.family)))$("family").add(new Option(f,f));
+for(let i=0;i<5;i++)$("seed").add(new Option(i,i));
+data.maps.forEach(([n],i)=>$("maze").add(new Option("#"+i+" · "+n+"×"+n,i)));
+function render(){
+ const f=$("family").value,q=$("q").value.trim().toLowerCase(), rows=data.rows.filter(x=>x.split===$("split").value&&(!f||f===x.family)&&[x.experiment,x.question,x.control,x.treatment,x.intervention].join(" ").toLowerCase().includes(q));
+ $("count").textContent=rows.length+" / 65 组";$("list").innerHTML="";r=rows.find(x=>x.experiment===current)||rows[0];
+ if(!r){$("info").textContent="没有匹配结果，请更换关键词。";$("trail").hidden=true;return}
+ current=r.experiment;
+ rows.forEach(x=>{let el=document.createElement("button");el.className=x===r?"on":"";
+ el.innerHTML='<span class="row"><span class="tag">'+x.experiment+"　"+x.family+'</span><b class="'+col(x.success)+'">'+s(x.success*100)+' pp</b></span>'+x.question;
+ el.onclick=()=>{current=x.experiment;render()};$("list").append(el)});
+ $("info").innerHTML='<div class="tag">'+r.experiment+'　/　'+r.family+'　/　'+r.split.toUpperCase()+'</div><h2>'+r.question+'</h2><p><b>改动　</b>'+r.intervention+'</p><p class="sub">'+r.fixed+'</p>'+
+ '<div class="stats"><div>对照组<b>'+pct(r.before)+'</b><code>'+r.control+'</code></div><div>实验组<b>'+pct(r.after)+'</b><code>'+r.treatment+'</code></div><div>成功率变化<b class="'+col(r.success)+'">'+s(r.success*100)+' pp</b><small>百分点</small></div></div>'+
+ '<p>95% 配对区间　<b>['+s(r.low*100)+', '+s(r.high*100)+']</b> 个百分点</p><p>逐图逐种子　新增成功 '+r.wins+' 局，新增失败 '+r.losses+' 局，持平 '+r.ties+' 局</p><p id="delta">平均步数 '+s(r.steps,2)+'　撞墙 '+s(r.bumps,2)+'　规划调用 '+s(r.plans,2)+'　SPL '+s(r.spl,3)+'</p>'+
+ '<div class="note">'+(r.low<=0&&r.high>=0?'区间包含零。当前样本不足以确认成功率差异方向。':'本组地图上的配对区间未跨零。仍需结合强基线和泛化结果判断。')+' SPL 同时考虑成功与路径长度。规划次数只统计 BFS 调用。</div>';
+ $("trail").hidden=r.split!=="test";if(!$("trail").hidden){choose(false);draw()}
+}
+function tr(name,k){return data.traces[name+"/"+Math.floor(k/44)+"/"+(k%44)]}
+function choose(next){
+ let start=44*Number($("seed").value)+Number($("maze").value);
+ for(let i=0;i<220;i++){let j=(start+i+Number(next))%220;if(tr(r.control,j)[1]!==tr(r.treatment,j)[1]){$("seed").value=Math.floor(j/44);$("maze").value=j%44;break}}
+ $("t").value=120;draw()
+}
+function draw(){
+ let j=Number($("maze").value),k=Number($("seed").value)*44+j,t=Number($("t").value),[n,start,goal,grid]=data.maps[j];
+ $("left").textContent=r.control;$("right").textContent=r.treatment;$("time").textContent=t+" / 120";
+ let a=tr(r.control,k),b=tr(r.treatment,k),i=0;while(i<Math.min(a[0].length,b[0].length)&&a[0][i]===b[0][i])i++;
+ $("hint").textContent="最短路 "+a[4]+" 步　·　"+(a[0]===b[0]?"两条轨迹完全相同":"第 "+(i+1)+" 步首次分歧");
+ $("next").disabled=(r.wins+r.losses===0);
+ for(let [id,trace,color] of [["a",a,"#215d8c"],["b",b,"#007865"]]){
+ let [moves,success,bumps,plans]=trace,ctx=$(id).getContext("2d"),u=640/n;
+ ctx.fillStyle="#e9eff1";ctx.fillRect(0,0,640,640);ctx.fillStyle="#273e4a";
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(grid[y][x]==="#")ctx.fillRect(x*u,y*u,u,u);
+ let [y,x]=start;ctx.beginPath();ctx.moveTo((x+.5)*u,(y+.5)*u);ctx.strokeStyle=color;ctx.lineWidth=.26*u;ctx.lineJoin="round";
+ for(let m of moves.slice(0,t)){let [dy,dx]={E:[0,1],N:[-1,0],S:[1,0],W:[0,-1]}[m];if(grid[y+dy]?.[x+dx]==="."){x+=dx;y+=dy;ctx.lineTo((x+.5)*u,(y+.5)*u)}}ctx.stroke();
+ ctx.fillStyle="#ee8b2d";ctx.fillRect(goal[1]*u,goal[0]*u,u,u);ctx.fillStyle=color;ctx.beginPath();ctx.arc((x+.5)*u,(y+.5)*u,.39*u,0,Math.PI*2);ctx.fill();
+ $("s"+id).textContent="终局"+(success?"成功":"超时")+" · "+moves.length+" 步 · 撞墙 "+bumps+" · 规划 "+plans}
+}
+$("q").oninput=render;$("split").onchange=$("family").onchange=render;$("seed").onchange=$("maze").onchange=$("t").oninput=draw;
+$("next").onclick=()=>choose(true);$("back").onclick=()=>{$("t").stepDown();draw()};$("forward").onclick=()=>{$("t").stepUp();draw()};render();
+</script></html>

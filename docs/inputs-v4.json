@@ -1,0 +1,11 @@
+{
+  "data/local_maze_v1/calibration.jsonl": "94a233e71eaf3460c939bb0b4b147a0a951931001097070ea7ac8b4b78f39ace",
+  "data/local_maze_v1/dev.jsonl": "bd7f9d4402112770f571210677e329e8673a38caa6bb798b744ee47bc793b9a5",
+  "data/local_maze_v1/ood.jsonl": "e6772998a189880c780b6408c0e348c77324a28204e390767dec54f475d61f4e",
+  "data/local_maze_v1/test.jsonl": "be7783c395715f9fa2aae7c793c4e5b7c4b1dfe3fcb0880544b577e85b8f3b10",
+  "data/local_maze_v1/train.jsonl": "502f2840f3e15ffac76554f35ef6c2e41c6e25f58f77b5ee3a2f1196cba0c41a",
+  "weights/minimind2-small/config.json": "3b306b25649dd3a3b16239ed3f40a8ec76671931b15c4a8f85c1ed52694066ea",
+  "weights/minimind2-small/model.safetensors": "83bfe6f127c98120a3410aab65eee3b66b8301ac352c20b7efd5e2eb688f6d85",
+  "weights/minimind2-small/tokenizer.json": "d98595c6aef70d95f72748582fb9b4f53d76dd58c1ae1dd702ad7c84e1caf5e4",
+  "data/local_maze_v1/manifest.json": "5ad9b122421610f505960d7cb7d35111b3d19294f03dbc2e0260695ceaf1d177"
+}

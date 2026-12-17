@@ -1,105 +1,68 @@
-# 期末大作业：基于 MiniMind 的小型决策模型（Maze）
+# MiniMind 在 NanoJev Maze 中的决策实验
 
-强化学习与博弈论课程期末大作业 · 选项 B2 · 场景 Maze。
+强化学习与博弈论 · B2 · Maze。冻结 MiniMind2-small，学习四方向决策、任务成功概率与动作风险。比较监督模仿、PPO、局部地图规划，以及由第二个 PPO 决定何时调用规划器。
 
-把一个小语言模型（MiniMind 26M）改造成**决策模型**：读一张 5×5 的局部地图，直接输出三个数，而不是生成一段话。
+**复核入口**　[65 组对照索引](results/v4/INDEX.md) · [方法与控制变量](docs/PROTOCOL.md) · [按种子结果](results/v4/by_seed.csv) · [全部配对差值](results/v4/review.csv) · [下载交互复核台](https://raw.githubusercontent.com/PP-appa/sysu-rl-final/main/results/v4/review.html)
 
-| 输出 | 含义 | 实现 |
-| --- | --- | --- |
-| **Choice** | 四个方向里选哪个 | `decision/controller.py`：用安全性筛掉墙，再按到终点的距离选 |
-| **Noul** | 这一步能不能走通 | `decision/model.py` 的 `safety` 头（4 个 sigmoid） |
-| **Score** | 当前局面风险等级（0–4） | `decision/model.py` 的 `score` 头（5 级有序分类） |
+把 `results/v4/review.html` 保存到本地并用浏览器打开。搜索 E01、E02、E23、E41、E45 或 E61，可以并排检查同一地图、同一种子下的动作轨迹，拖动步数条定位第一次分歧。GitHub 文件页只显示源码。
 
-## 仓库结构
+## 结果怎么读
 
-```
-minimind/            上游代码（Apache-2.0），仅保留本次需要阅读与注释的部分
-  model/model_minimind.py     Actor：MiniMind 主体
-  trainer/train_ppo.py        Critic / GAE / PPO Clip Loss（注释点）
-decision/            本次作业新增的代码
-  data.py             读 NanoJev Maze 子集，转成「地图文本 + 4 个标签」
-  model.py            骨干 + 三个头（safety / score / value）
-  maze_env.py         自建轻量迷宫环境（与数据集同格式的 5×5 视野）
-  controller.py       Choice 组合逻辑 + 风险等级
-  sft.py              监督预训练（只用 4 个方向标签）
-  ppo.py              PPO 微调（决策步版）
-  eval.py             准确率 + 走迷宫成功率
-data/                 NanoJev Maze 子集（见下）
-weights/              MiniMind 预训练权重（不入库）
-out/                  训练产物（不入库）
-```
+主协议为公开 test 的 44 个起点、每局 120 步。下表是五个训练种子均值，固定规则仅运行一次。SPL 综合成功与路径效率，越高越好。全图最短路在预算内可达 38 张。除上界外，执行只使用局部观测、目标与历史。
 
-## 数据
+| 设置 | 结果键 | 成功率 | SPL | 每局 BFS 调用 |
+|---|---|---:|---:|---:|
+| 单状态监督模仿 | `bc` | 23.2% | 0.225 | 0 |
+| 同一初始化追加 PPO | `base` | 64.5% | 0.560 | 0 |
+| 按方向位置读取特征，监督模仿 | `local_bc` | 22.3% | 0.223 | 0 |
+| 同样的方向读出，追加 PPO | `local_base` | 75.5% | 0.671 | 0 |
+| 专家轨迹监督记忆 | `path_bc` | 64.5% | 0.574 | 0 |
+| 轨迹监督再做 PPO | `path_ppo` | 64.1% | 0.554 | 0 |
+| DAgger 在线模仿 | `dagger` | 46.8% | 0.416 | 0 |
+| DAgger 追加 PPO | `dagger_ppo` | 64.5% | 0.576 | 0 |
+| 单独用可见墙与地图规划 | `map` | 84.1% | 0.728 | 46.4 |
+| 普通 PPO 加反馈和每步规划 | `full` | 84.5% | 0.744 | 44.8 |
+| 轨迹监督加反馈，不规划 | `never` | 78.2% | 0.665 | 0 |
+| 同一底层策略，PPO 按需规划 | `cost2` | 85.0% | 0.752 | 18.8 |
+| 同一底层策略，每步规划 | `always` | 85.9% | 0.764 | 43.8 |
+| 全图 BFS 上界 | `oracle` | 86.4% | 0.864 | — |
 
-来自 [NanoJev](https://github.com/TianyuCodings/NanoJev) 的公开数据集 `C-Tianyu/NanoJev-Data` 中
-`games_v4/data/local_maze_v1/`：train 144 / dev 48 / test 44 / calibration 48 / ood 16 个状态，
-每个状态 4 个「这个方向能不能走」的布尔问题。
+数据见 [summary.csv](results/v4/summary.csv)。表中多种设置同时改变了若干因素，只能用[配对索引](results/v4/INDEX.md)指定的组别做单因素解释。
 
-> 注：NanoJev 项目 README 里写 Maze 全量 1,469 条，指的是包含其他子集的统计；
-> 本仓库实际使用 `local_maze_v1`，共 300 个状态 / 1,200 条问题，报告中按此口径引用。
+- **PPO 的作用有条件。** E01 的纯策略增益为 41.4 个百分点。E02 加强监督基线后，增益为 −0.5 个百分点。E61 在 DAgger 后增加 PPO，成功率提升 17.7 个百分点。E64 固定每步规划后两组均为 85.9%。
+- **位置读出很重要。** E23 在相同读出下提升 53.2 个百分点。但 E19 中固定随机骨干也取得相同的平均成功率，无法把这项成绩归功于语言预训练。
+- **调度有成本。** E42 中平均少调用 25 次 BFS，成功率下降 0.9 个百分点。E45 相对按开发集匹配调用概率的随机对照高 1.4 个百分点，95% 配对区间包含零。计时显示网络开销可抵消节约的搜索量。
+- **泛化仍有限。** [50×50 OOD](results/v4/by_size.csv) 上按需规划 50.0%，每步规划 61.3%。另有 [320 张生成地图](results/v4/fresh_by_size.csv) 的冻结模型压力测试，独立于官方划分。
 
-下载（HF 直连不通时用镜像）：
+![学习曲线和测试成功率](results/v4/policy.png)
+![配对差值和调用次数](results/v4/effects.png)
 
-```powershell
-$base = 'https://hf-mirror.com/datasets/C-Tianyu/NanoJev-Data/resolve/main'
-# games_v4/data/local_maze_v1/{train,dev,test,calibration,ood}.jsonl
-```
+## 快速运行
 
-## 环境
+在仓库根目录使用 Python 3.12。实测环境为 Python 3.12.4、PyTorch 2.5.1+cu121、RTX 4060 Laptop。CPU 可执行，浮点结果与耗时可能变化。以下命令建议在新克隆中运行，重跑会重建同名 v4 输出。
 
-- Python 3.12 / PyTorch 2.5.1+cu121 / transformers 5.6.2 / 单卡 RTX 4060 8GB
-- 安装：`pip install -r requirements.txt`（国内可加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`）
-
-## 复现步骤
-
-```powershell
-# 1) 下载 MiniMind 26M 权重到 weights/minimind2-small/
-#    https://hf-mirror.com/jingyaogong/minimind2-small
-
-# 2) 监督预训练（只训练三个头，骨干冻结）
-python decision/sft.py --data_dir data/local_maze_v1 --weights weights/minimind2-small
-
-# 3) 评测：四个方向的准确率 + 走迷宫成功率
-python decision/eval.py --ckpt out/decision_sft.pt
-
-# 4) PPO 微调（决策步版）
-python decision/ppo.py --ckpt out/decision_sft.pt
+```bash
+python -m pip install -r requirements.txt
+python -m decision.inputs4
+python -m decision.predict4 --split test --index 0
+python -m unittest discover -s tests -v
+python -m decision.check4
 ```
 
-## 与上游的关系（Apache-2.0）
+若 Hugging Face 直连受限，下载命令换为 `python -m decision.inputs4 --endpoint https://hf-mirror.com`。仅补齐缺少的输入，逐个核对 [SHA-256](docs/inputs-v4.json)。演示使用仓库内 seed 0 的小型决策头，另需公开 MiniMind 权重。无需下载其他任务。
 
-`minimind/` 目录来自 <https://github.com/jingyaogong/minimind>，遵循 Apache-2.0，保留原始
-`LICENSE` 与 `minimind/UPSTREAM_README.md`。本次改动：
+完整训练和出表使用以下命令。建议先保留现有结果以便比较。计时单独执行，避免并发训练影响测量。
 
-1. 在 `model/model_minimind.py`、`trainer/train_ppo.py` 的关键步骤添加注释（本次作业要求）；
-2. 新增 `decision/`：三个决策头、迷宫环境、SFT 与 PPO 的训练/评测脚本；
-3. 未修改上游权重与数据格式。
+```bash
+python -m decision.reproduce4 --jobs 3
+python -m decision.time4
+```
 
-## 结果
+只重建交互页面可执行 `python -m decision.audit4`。逐步核对代码、指标和数据来源见 [PROTOCOL](docs/PROTOCOL.md)。
 
-主协议：**test 44 个迷宫、120 步预算**（oracle 在 120 步内能解 38/44，上界 86.4%）。
+## 来源与版本
 
-| 控制器 | 成功率 | 8x8 | 16x16 | 32x32 |
-| --- | --- | --- | --- | --- |
-| Random | 13.6% | 41.7% | 6.2% | 0.0% |
-| Greedy（规则基线） | 31.8% | 66.7% | 18.8% | 18.8% |
-| Choice argmax（纯模型策略） | 2.3% | 8.3% | 0.0% | 0.0% |
-| Planner 解码（无 DAgger） | 38.6% | 83.3% | 37.5% | 6.2% |
-| **Planner + DAgger（本方案，3 seeds）** | **51.5% ± 2.1** | 83.3% | 62.5% | 12.5% |
-| Oracle（真实墙 BFS） | 86.4% | 100% | 100% | 62.5% |
-
-模型输出指标（test）：
-
-| 输出 | 指标 | 值 |
-| --- | --- | --- |
-| Choice | 与 BFS 老师 top-1 | 36.4%（test）/ 62.5%（dev，DAgger 后） |
-| Noul | Brier / ECE / AUC | 0.100 / 0.101 / 0.890 |
-| Score | Brier / ECE / AUC | 0.842 / 0.904 / **0.266** |
-| 合法性（辅助头） | accuracy | 94.9% |
-
-泛化：dev 45.8%（48 个迷宫）、ood 18.8%（16 个 50×50 迷宫）。
-
-图表：`results/final/fig_success.png`、`results/final/fig_by_size.png`。
-
-> 关键发现：纯 Choice 策略（2.3%）会被局部视野困住，必须由解码层补长程信息；
-> DAgger 把 planner 从 38.6% 提到 50.0%；Score 的三种标签定义均未学到可用信号（AUC 0.266 < 0.5）。
+- [MiniMind](https://github.com/jingyaogong/minimind) 与 [MiniMind2-small 权重](https://huggingface.co/jingyaogong/minimind2-small)。上游摘录保留于 `minimind/`，见 [LICENSE](LICENSE) 和 [上游说明](minimind/UPSTREAM_README.md)。
+- [NanoJev](https://github.com/TianyuCodings/NanoJev) 和 [NanoJev-Data](https://huggingface.co/datasets/C-Tianyu/NanoJev-Data/tree/main/games_v4/data/local_maze_v1)。公开标签是四个方向的通行性，最短路和模拟目标由本项目另算。
+- 本版为 AI 辅助的实验代码与可复核运行记录。用户选定 B2、Maze 与三输出语义。v4 开发、训练、测试和汇总有 AI 参与。课程报告与提交不在此仓库中。
+- [旧版本 0602094](https://github.com/PP-appa/sysu-rl-final/tree/06020947c78a0f923ada788f7a30d1e445dda5e2) 的 `results/final/` 与旧脚本保留作历史记录。旧 51.5% 汇总引用不同训练阶段的权重，不作为当前统一协议的基线。当前入口一律使用 `*4.py` 和 `results/v4/`。
